@@ -209,10 +209,143 @@ const parseEnvs = (t) => [...new Set((t || "").split(/[,\s]+/).map((x) => x.trim
 
 const TYPE_LABELS = { one: "One address", env: "Per environment", pattern: "Pattern" };
 
+// The table of links for one client, or for "All clients" (shared = true).
+function linkGrid(links, envs, onRemove, shared) {
+  const cols = Math.max(1, envs.length);
+  const grid = document.createElement("div");
+  grid.className = "ltable";
+  grid.style.gridTemplateColumns = "200px 150px repeat(" + cols + ", minmax(0, 1fr)) 34px";
+  if (links.length) {
+    const hdr = (t) => { const h = document.createElement("span"); h.className = "lt-h"; h.textContent = t; return h; };
+    grid.append(hdr("Label"), hdr("Type"));
+    const perEnv = envs.length && links.some((l) => linkType(l) === "env");
+    if (perEnv) for (const e of envs) grid.append(hdr(e));
+    else { const a = hdr("Address"); a.style.gridColumn = "span " + cols; grid.append(a); }
+    grid.append(hdr(""));
+  }
+  links.forEach((l, j) => {
+    let type = linkType(l);
+    if (type === "env" && !envs.length) type = "one";
+    const row = document.createElement("div");
+    row.className = "lt-row";
+    row.dataset.type = type;
+    row.dataset.skip = JSON.stringify(type === "pattern" ? (l.skip || []).filter((e) => envs.includes(e)) : []);
+    row.append(input("text", l.label, { placeholder: "e.g. BOS admin", "data-l": "label" }));
+
+    const typeSel = document.createElement("select");
+    typeSel.dataset.l = "type";
+    for (const t of envs.length ? ["one", "env", "pattern"] : ["one", "pattern"]) {
+      const o = document.createElement("option");
+      o.value = t;
+      o.textContent = TYPE_LABELS[t];
+      typeSel.append(o);
+    }
+    typeSel.value = type;
+    typeSel.addEventListener("change", () => { markDirty(); collect(); renderClients(); });
+    row.append(typeSel);
+
+    if (type === "env") {
+      for (const e of envs) row.append(input("text", (l.urls || {})[e] || "", { placeholder: e + " address", "data-env": e }));
+    } else {
+      const isPat = type === "pattern";
+      const val = isPat ? (l.pattern || "") : (l.url !== undefined ? l.url : Object.values(l.urls || {})[0] || "");
+      const u = input("text", val, {
+        placeholder: isPat ? "https://$environment-bosadmin.$client.example.net" : "https://",
+        "data-l": isPat ? "pattern" : "url",
+      });
+      u.style.gridColumn = "span " + cols;
+      if (isPat) u.addEventListener("input", () => updatePreviews(grid.closest(".client")));
+      row.append(u);
+    }
+
+    const del = document.createElement("button");
+    del.className = "icon-btn";
+    del.textContent = "✕";
+    del.title = "Remove this link";
+    del.addEventListener("click", () => onRemove(j));
+    row.append(del);
+
+    if (type === "pattern") {
+      const prev = document.createElement("div");
+      prev.className = "lt-preview";
+      row.append(prev);
+    }
+    if (shared) row.append(clientTicks(row, l));
+    grid.append(row);
+  });
+  return grid;
+}
+
+// "Show for" ticks under a shared link: untick a client to leave the link out for it.
+function clientTicks(row, l) {
+  const names = groupNames();
+  const skip = (l.skipClients || []).filter((n) => names.includes(n));
+  row.dataset.skipClients = JSON.stringify(skip);
+  const wrap = document.createElement("div");
+  wrap.className = "lt-clients";
+  const lab = document.createElement("span");
+  lab.textContent = "Show for";
+  wrap.append(lab);
+  for (const n of names) {
+    const t = document.createElement("label");
+    t.className = "pv-line" + (skip.includes(n) ? " skipped" : "");
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = !skip.includes(n);
+    cb.addEventListener("change", () => {
+      const now = JSON.parse(row.dataset.skipClients || "[]").filter((x) => x !== n);
+      if (!cb.checked) now.push(n);
+      row.dataset.skipClients = JSON.stringify(now);
+      t.classList.toggle("skipped", !cb.checked);
+      markDirty();
+    });
+    t.append(cb, document.createTextNode(" " + n));
+    wrap.append(t);
+  }
+  return wrap;
+}
+
+// Every environment any client has: what shared links can be set per environment.
+const allEnvs = () => [...new Set(Object.values(work.clients || {}).flatMap((c) => (c.envs || []).filter(Boolean)))];
+
+function renderShared(root) {
+  const envs = allEnvs();
+  const box = document.createElement("div");
+  box.className = "client shared";
+  box.dataset.shared = "1";
+  box.dataset.envs = JSON.stringify(envs);
+  const head = document.createElement("div");
+  head.className = "client-head shared-head";
+  const b = document.createElement("b");
+  b.textContent = "All clients";
+  const note = document.createElement("span");
+  note.className = "hint";
+  note.textContent = "Links that are the same for every client. They show after each client's own links. $environment and $client are filled in from each client; a client without them is skipped.";
+  head.append(b, note);
+  box.append(head);
+  box.append(linkGrid(work.sharedLinks, envs, (j) => { collect(); work.sharedLinks.splice(j, 1); markDirty(); renderClients(); }, true));
+  const add = document.createElement("button");
+  add.className = "btn small";
+  add.textContent = "+ Add link for all clients";
+  add.addEventListener("click", () => {
+    collect();
+    work.sharedLinks = (work.sharedLinks || []).concat([{ label: "", url: "" }]);
+    markDirty();
+    renderClients();
+    const rows = root.querySelector(".client.shared").querySelectorAll(".lt-row");
+    rows[rows.length - 1].querySelector("[data-l=label]").focus();
+  });
+  box.append(add);
+  root.append(box);
+  updatePreviews(box);
+}
+
 function renderClients() {
   const root = $("clients");
   root.innerHTML = "";
   work.clients = work.clients || {};
+  work.sharedLinks = work.sharedLinks || [];
+  renderShared(root);
   for (const name of groupNames()) {
     const c = work.clients[name] || { envs: [], links: [] };
     const envs = (c.envs || []).filter(Boolean);
@@ -231,69 +364,7 @@ function renderClients() {
     head.append(b, envIn, shortIn);
     box.append(head);
 
-    const links = c.links || [];
-    const cols = Math.max(1, envs.length);
-    const grid = document.createElement("div");
-    grid.className = "ltable";
-    grid.style.gridTemplateColumns = "200px 150px repeat(" + cols + ", minmax(0, 1fr)) 34px";
-    if (links.length) {
-      const hdr = (t) => { const h = document.createElement("span"); h.className = "lt-h"; h.textContent = t; return h; };
-      grid.append(hdr("Label"), hdr("Type"));
-      const perEnv = envs.length && links.some((l) => linkType(l) === "env");
-      if (perEnv) for (const e of envs) grid.append(hdr(e));
-      else { const a = hdr("Address"); a.style.gridColumn = "span " + cols; grid.append(a); }
-      grid.append(hdr(""));
-    }
-    links.forEach((l, j) => {
-      let type = linkType(l);
-      if (type === "env" && !envs.length) type = "one";
-      const row = document.createElement("div");
-      row.className = "lt-row";
-      row.dataset.type = type;
-      row.dataset.skip = JSON.stringify(type === "pattern" ? (l.skip || []).filter((e) => envs.includes(e)) : []);
-      row.append(input("text", l.label, { placeholder: "e.g. BOS admin", "data-l": "label" }));
-
-      const typeSel = document.createElement("select");
-      typeSel.dataset.l = "type";
-      for (const t of envs.length ? ["one", "env", "pattern"] : ["one", "pattern"]) {
-        const o = document.createElement("option");
-        o.value = t;
-        o.textContent = TYPE_LABELS[t];
-        typeSel.append(o);
-      }
-      typeSel.value = type;
-      typeSel.addEventListener("change", () => { markDirty(); collect(); renderClients(); });
-      row.append(typeSel);
-
-      if (type === "env") {
-        for (const e of envs) row.append(input("text", (l.urls || {})[e] || "", { placeholder: e + " address", "data-env": e }));
-      } else {
-        const isPat = type === "pattern";
-        const val = isPat ? (l.pattern || "") : (l.url !== undefined ? l.url : Object.values(l.urls || {})[0] || "");
-        const u = input("text", val, {
-          placeholder: isPat ? "https://$environment-bosadmin.$client.example.net" : "https://",
-          "data-l": isPat ? "pattern" : "url",
-        });
-        u.style.gridColumn = "span " + cols;
-        if (isPat) u.addEventListener("input", () => updatePreviews(box));
-        row.append(u);
-      }
-
-      const del = document.createElement("button");
-      del.className = "icon-btn";
-      del.textContent = "✕";
-      del.title = "Remove this link";
-      del.addEventListener("click", () => { collect(); work.clients[name].links.splice(j, 1); markDirty(); renderClients(); });
-      row.append(del);
-
-      if (type === "pattern") {
-        const prev = document.createElement("div");
-        prev.className = "lt-preview";
-        row.append(prev);
-      }
-      grid.append(row);
-    });
-    box.append(grid);
+    box.append(linkGrid(c.links || [], envs, (j) => { collect(); work.clients[name].links.splice(j, 1); markDirty(); renderClients(); }));
 
     const add = document.createElement("button");
     add.className = "btn small";
@@ -315,8 +386,9 @@ function renderClients() {
 
 // Under each pattern, show what it expands to for every environment.
 function updatePreviews(box) {
-  const envs = parseEnvs(box.querySelector("[data-c=envs]").value);
-  const short = box.querySelector("[data-c=short]").value.trim();
+  const shared = !!box.dataset.shared;
+  const envs = shared ? JSON.parse(box.dataset.envs || "[]") : parseEnvs(box.querySelector("[data-c=envs]").value);
+  const short = shared ? "$client" : box.querySelector("[data-c=short]").value.trim();
   for (const row of box.querySelectorAll(".lt-row[data-type=pattern]")) {
     const prev = row.querySelector(".lt-preview");
     const pat = row.querySelector("[data-l=pattern]").value.trim();
@@ -365,6 +437,8 @@ function pruneClients(cfg) {
     if ((c.envs || []).length || links.length || c.short) out[name] = { envs: c.envs || [], short: c.short || "", links };
   }
   cfg.clients = out;
+  cfg.sharedLinks = (cfg.sharedLinks || []).filter((l) => (l.label || "").trim() || (l.url || "").trim() ||
+    (l.pattern || "").trim() || Object.values(l.urls || {}).some(Boolean));
 }
 
 // Best guess at a pattern from per-environment addresses: swap the first
@@ -377,42 +451,51 @@ function guessPattern(urls, envs, short) {
   return p;
 }
 
+// Read a box's link rows back into link objects.
+function collectLinks(box, envs, short, shared) {
+  const links = [];
+  const sx = shared ? "$client" : short, sg = shared ? "" : short;  // shared links keep $client as it is
+  for (const row of box.querySelectorAll(".lt-row")) {
+    const label = row.querySelector("[data-l=label]").value.trim();
+    const was = row.dataset.type;
+    let want = row.querySelector("[data-l=type]").value;
+    if (want === "env" && !envs.length) want = "one";
+    // What the row holds now, in its current (rendered) type
+    let one = "", urls = {}, pattern = "";
+    const skip = JSON.parse(row.dataset.skip || "[]").filter((e) => envs.includes(e));
+    if (was === "env") {
+      for (const u of row.querySelectorAll("[data-env]")) if (u.value.trim()) urls[u.dataset.env] = u.value.trim();
+    } else if (was === "pattern") pattern = row.querySelector("[data-l=pattern]").value.trim();
+    else one = row.querySelector("[data-l=url]").value.trim();
+    // Convert when the type was changed
+    let link;
+    if (want === "pattern") {
+      link = { label, pattern: was === "pattern" ? pattern : was === "env" ? guessPattern(urls, envs, sg) : one };
+      // keep unticked environments; from per-environment, skip the empty ones
+      const sk = was === "pattern" ? skip : was === "env" ? envs.filter((e) => !urls[e]) : [];
+      // (all unticked is kept so validation can flag it; from per-environment, all empty means none set)
+      if (sk.length && (was === "pattern" || sk.length < envs.length)) link.skip = sk;
+    } else if (want === "env") {
+      if (was === "env") link = { label, urls };
+      else link = { label, urls: Object.fromEntries(envs.filter((e) => !(was === "pattern" && skip.includes(e))).map((e) => [e, was === "pattern" ? expandPattern(pattern, e, sx) : one])) };
+      for (const k of Object.keys(link.urls)) if (!envs.includes(k) || !link.urls[k]) delete link.urls[k];
+    } else {
+      link = { label, url: was === "one" ? one : was === "env" ? (Object.values(urls)[0] || "") : expandPattern(pattern, envs[0] || "", sx) };
+    }
+    if (shared) { const sc = JSON.parse(row.dataset.skipClients || "[]"); if (sc.length) link.skipClients = sc; }
+    links.push(link);  // blank rows are kept while editing; pruneClients() drops them on save
+  }
+  return links;
+}
+
 function collectClients() {
   const out = {};
   for (const box of $("clients").querySelectorAll(".client")) {
+    if (box.dataset.shared) { work.sharedLinks = collectLinks(box, JSON.parse(box.dataset.envs || "[]"), "", true); continue; }
     const name = box.dataset.client;
     const envs = parseEnvs(box.querySelector("[data-c=envs]").value);
     const short = box.querySelector("[data-c=short]").value.trim().toLowerCase();
-    const links = [];
-    for (const row of box.querySelectorAll(".lt-row")) {
-      const label = row.querySelector("[data-l=label]").value.trim();
-      const was = row.dataset.type;
-      let want = row.querySelector("[data-l=type]").value;
-      if (want === "env" && !envs.length) want = "one";
-      // What the row holds now, in its current (rendered) type
-      let one = "", urls = {}, pattern = "";
-      const skip = JSON.parse(row.dataset.skip || "[]").filter((e) => envs.includes(e));
-      if (was === "env") {
-        for (const u of row.querySelectorAll("[data-env]")) if (u.value.trim()) urls[u.dataset.env] = u.value.trim();
-      } else if (was === "pattern") pattern = row.querySelector("[data-l=pattern]").value.trim();
-      else one = row.querySelector("[data-l=url]").value.trim();
-      // Convert when the type was changed
-      let link;
-      if (want === "pattern") {
-        link = { label, pattern: was === "pattern" ? pattern : was === "env" ? guessPattern(urls, envs, short) : one };
-        // keep unticked environments; from per-environment, skip the empty ones
-        const sk = was === "pattern" ? skip : was === "env" ? envs.filter((e) => !urls[e]) : [];
-        // (all unticked is kept so validation can flag it; from per-environment, all empty means none set)
-        if (sk.length && (was === "pattern" || sk.length < envs.length)) link.skip = sk;
-      } else if (want === "env") {
-        if (was === "env") link = { label, urls };
-        else link = { label, urls: Object.fromEntries(envs.filter((e) => !(was === "pattern" && skip.includes(e))).map((e) => [e, was === "pattern" ? expandPattern(pattern, e, short) : one])) };
-        for (const k of Object.keys(link.urls)) if (!envs.includes(k) || !link.urls[k]) delete link.urls[k];
-      } else {
-        link = { label, url: was === "one" ? one : was === "env" ? (Object.values(urls)[0] || "") : expandPattern(pattern, envs[0] || "", short) };
-      }
-      links.push(link);  // blank rows are kept while editing; pruneClients() drops them on save
-    }
+    const links = collectLinks(box, envs, short, false);
     if (envs.length || links.length || short) out[name] = { envs, short, links };
   }
   work.clients = out;

@@ -3,6 +3,13 @@
 Each release needs a section here before running `release.sh`. The section is
 sent to Mozilla as the version's release notes and used for the GitHub release.
 
+## 1.8.3
+
+- Settings: new "All clients" block at the top of Client links, for links that are the same for every client (a ticketing portal, a status page, a wiki). It has the same three types as a client's links
+- Shared links show after each client's own links, and use that client's environment and short name for $environment and $client. A client without those is skipped for that link
+- "Show for" ticks under each shared link leave it out for chosen clients, and a shared pattern has the same environment tick boxes as before
+- Shared links are included in Export and Import. Settings exported before this version still import fine
+
 ## 1.8.2
 
 - Same as 1.8.1, which was signed but didn't reach the update site:

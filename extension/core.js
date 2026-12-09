@@ -17,6 +17,7 @@ const DEFAULT_CONFIG = {
     { name: "Support (24/7)",    group: "Support",  city: "Sofia",        region: "BG",     tz: "Europe/Sofia",        coords: [23.322, 42.698],  hours: "24/7", observesHolidays: false },
   ],
   customHolidays: [],
+  sharedLinks: [],
   display: {},
 };
 
@@ -66,6 +67,7 @@ function mergeDisplay(d) {
 
 // Links and environments per client (group name), set by prepareNodes().
 let CLIENTS = {};
+let SHARED_LINKS = [];
 
 // ---- Link addresses ----
 // A link is { label, url } (one address), { label, urls: { ENV: url } } (one per
@@ -94,6 +96,19 @@ function linkUrl(l, env, client) {
   if (t === "pattern") return (l.skip || []).includes(env) ? "" : expandPattern(l.pattern, env, (client || {}).short);
   if (t === "env") return (l.urls || {})[env] || "";
   return l.url || "";
+}
+
+// Shared links (cfg.sharedLinks) are the same shape as a client's links, plus
+// skipClients: client names to leave them out of. They use the client's own
+// environment and short name, and are left out where those are missing.
+function sharedLinkUrl(l, env, client, name) {
+  if ((l.skipClients || []).includes(name)) return "";
+  const c = client || {};
+  if (linkType(l) === "pattern") {
+    if (/\$(environment|env)\b/i.test(l.pattern || "") && !env) return "";
+    if (/\$client\b/i.test(l.pattern || "") && !(c.short || "").trim()) return "";
+  }
+  return linkUrl(l, env, c);
 }
 
 function isWebUrl(u) {
@@ -217,6 +232,24 @@ function validateConfig(cfg) {
     });
     if (c.short && !/^[a-z0-9-]+$/i.test(c.short)) errs.push(client + ": short name can only use letters, numbers and hyphens.");
   }
+  const allEnvs = [...new Set(Object.values(cfg.clients || {}).flatMap((c) => (c.envs || []).filter(Boolean)))];
+  (cfg.sharedLinks || []).forEach((l, j) => {
+    const where = "All clients, link " + (j + 1) + (l.label ? " (" + l.label + ")" : "");
+    if (!(l.label || "").trim()) errs.push(where + ": needs a label.");
+    const t = linkType(l);
+    if (t === "pattern") {
+      const pat = (l.pattern || "").trim();
+      if (!pat) errs.push(where + ": needs a pattern.");
+      else if (!isWebUrl(expandPattern(pat, allEnvs[0] || "np01", "abc"))) errs.push(where + ": the pattern must start with https:// (or http://).");
+      else if (allEnvs.length && allEnvs.every((e) => (l.skip || []).includes(e))) errs.push(where + ": tick at least one environment for the pattern.");
+      return;
+    }
+    const urls = t === "env" ? Object.values(l.urls || {}) : [l.url];
+    if (!urls.filter(Boolean).length) errs.push(where + ": needs at least one address.");
+    for (const u of urls.filter(Boolean)) {
+      if (!isWebUrl(u)) errs.push(where + ": '" + u + "' must start with https:// (or http://).");
+    }
+  });
   const homes = cfg.nodes.filter((n) => n.home).length;
   if (homes !== 1) errs.push("Exactly one site must be marked as home (" + homes + " are).");
   return errs;
@@ -276,6 +309,7 @@ function makeFormatters(tz) {
 function prepareNodes(cfg) {
   DISPLAY = mergeDisplay(cfg.display);
   CLIENTS = cfg.clients && typeof cfg.clients === "object" ? cfg.clients : {};
+  SHARED_LINKS = Array.isArray(cfg.sharedLinks) ? cfg.sharedLinks : [];
   if (typeof Holidays !== "undefined") Holidays.setCustom(cfg.customHolidays || []);
   DEFAULT_HOURS = parseHoursStrict(cfg.defaultHours) ? cfg.defaultHours : DEFAULT_CONFIG.defaultHours;
   SOON = Number.isFinite(Number(cfg.soonMinutes)) ? Number(cfg.soonMinutes) : DEFAULT_CONFIG.soonMinutes;

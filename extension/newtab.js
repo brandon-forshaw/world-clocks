@@ -215,7 +215,9 @@ function safeUrl(u) {
 
 const clientCfg = (g) => CLIENTS[g.name] || {};
 const clientEnvs = (g) => (clientCfg(g).envs || []).filter(Boolean);
-const hasLinks = (g) => (clientCfg(g).links || []).length > 0;
+// Does this client have any link at all: its own, or a shared one that applies to it?
+const hasLinks = (g) => (clientCfg(g).links || []).length > 0 ||
+  SHARED_LINKS.some((l) => (clientEnvs(g).length ? clientEnvs(g) : [""]).some((env) => sharedLinkUrl(l, env, clientCfg(g), g.name)));
 
 function envFor(g) {
   const envs = clientEnvs(g);
@@ -238,6 +240,11 @@ function linksFor(g, env) {
   const out = [];
   for (const l of clientCfg(g).links || []) {
     const url = safeUrl(linkUrl(l, env, clientCfg(g)));
+    if (url && (l.label || "").trim()) out.push({ label: l.label.trim(), url });
+  }
+  // Links shared by every client come after the client's own
+  for (const l of SHARED_LINKS) {
+    const url = safeUrl(sharedLinkUrl(l, env, clientCfg(g), g.name));
     if (url && (l.label || "").trim()) out.push({ label: l.label.trim(), url });
   }
   return out;
