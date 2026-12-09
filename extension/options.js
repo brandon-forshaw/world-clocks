@@ -283,9 +283,19 @@ function clientTicks(row, l) {
   row.dataset.skipClients = JSON.stringify(skip);
   const wrap = document.createElement("div");
   wrap.className = "lt-clients";
+  const sc = document.createElement("select");
+  sc.dataset.l = "scope";
+  for (const [v, t] of [["all", "All environments"], ["prod", "Production only (PR…)"], ["nonprod", "Everything except production"]]) {
+    const o = document.createElement("option");
+    o.value = v;
+    o.textContent = t;
+    sc.append(o);
+  }
+  sc.value = l.scope || "all";
+  sc.addEventListener("change", () => { markDirty(); updatePreviews(row.closest(".client")); });
   const lab = document.createElement("span");
   lab.textContent = "Show for";
-  wrap.append(lab);
+  wrap.append(sc, lab);
   for (const n of names) {
     const t = document.createElement("label");
     t.className = "pv-line" + (skip.includes(n) ? " skipped" : "");
@@ -399,15 +409,18 @@ function updatePreviews(box) {
     PATTERN_CLIENT.lastIndex = 0;
     prev.classList.remove("warn");
     const skip = JSON.parse(row.dataset.skip || "[]");
+    const scope = shared ? (row.querySelector("[data-l=scope]") || {}).value : "all";
+    const outOfScope = (e) => (scope === "prod" && !isProdEnv(e)) || (scope === "nonprod" && isProdEnv(e));
     for (const e of envs.length ? envs : [""]) {
       const line = document.createElement("label");
-      line.className = "pv-line" + (skip.includes(e) ? " skipped" : "");
+      line.className = "pv-line" + (skip.includes(e) || outOfScope(e) ? " skipped" : "");
       const url = expandPattern(pat, e, short);
       if (e) {
         const cb = document.createElement("input");
         cb.type = "checkbox";
         cb.checked = !skip.includes(e);
-        cb.title = "Use the pattern for " + e;
+        cb.disabled = outOfScope(e);
+        cb.title = outOfScope(e) ? "Left out by the Environments choice" : "Use the pattern for " + e;
         cb.addEventListener("change", () => {
           const now = JSON.parse(row.dataset.skip || "[]").filter((x) => x !== e);
           if (!cb.checked) now.push(e);
@@ -482,7 +495,7 @@ function collectLinks(box, envs, short, shared) {
     } else {
       link = { label, url: was === "one" ? one : was === "env" ? (Object.values(urls)[0] || "") : expandPattern(pattern, envs[0] || "", sx) };
     }
-    if (shared) { const sc = JSON.parse(row.dataset.skipClients || "[]"); if (sc.length) link.skipClients = sc; }
+    if (shared) { const sc = JSON.parse(row.dataset.skipClients || "[]"); if (sc.length) link.skipClients = sc; const scope = row.querySelector("[data-l=scope]").value; if (scope !== "all") link.scope = scope; }
     links.push(link);  // blank rows are kept while editing; pruneClients() drops them on save
   }
   return links;

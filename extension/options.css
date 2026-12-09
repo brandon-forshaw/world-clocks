@@ -244,6 +244,7 @@ input:disabled { opacity: 0.4; }
   margin: -2px 0 8px;
   font-size: 0.76rem; color: var(--muted);
 }
+.lt-clients select { width: auto; font-size: 0.76rem; padding: 3px 6px; margin-right: 6px; }
 .lt-clients .pv-line { display: flex; align-items: center; gap: 4px; cursor: pointer; }
 .lt-clients .pv-line input { margin: 0; accent-color: #3ddc84; }
 .lt-clients .pv-line.skipped { opacity: 0.4; text-decoration: line-through; }

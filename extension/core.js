@@ -101,8 +101,13 @@ function linkUrl(l, env, client) {
 // Shared links (cfg.sharedLinks) are the same shape as a client's links, plus
 // skipClients: client names to leave them out of. They use the client's own
 // environment and short name, and are left out where those are missing.
+// scope limits a shared link to production ("prod") or everything else ("nonprod");
+// an environment is production if its name starts with PR (PR01, PROD).
+const isProdEnv = (e) => /^PR/i.test(e || "");
 function sharedLinkUrl(l, env, client, name) {
   if ((l.skipClients || []).includes(name)) return "";
+  if (l.scope === "prod" && !isProdEnv(env)) return "";
+  if (l.scope === "nonprod" && (!env || isProdEnv(env))) return "";
   const c = client || {};
   if (linkType(l) === "pattern") {
     if (/\$(environment|env)\b/i.test(l.pattern || "") && !env) return "";

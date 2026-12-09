@@ -3,6 +3,11 @@
 Each release needs a section here before running `release.sh`. The section is
 sent to Mozilla as the version's release notes and used for the GitHub release.
 
+## 1.8.4
+
+- Shared links: new "Environments" choice, to show a link only in production environments, or only in everything except production. An environment counts as production if its name starts with PR (PR01, PROD)
+- Clients with no environments are left out of production-only and non-production-only shared links
+
 ## 1.8.3
 
 - Settings: new "All clients" block at the top of Client links, for links that are the same for every client (a ticketing portal, a status page, a wiki). It has the same three types as a client's links
