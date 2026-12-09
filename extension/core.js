@@ -153,11 +153,43 @@ let SOON = DEFAULT_CONFIG.soonMinutes;
 // ---- Config storage ----------------------------------------------------------
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
+// Synced storage allows about 8 KB per stored item, which a long list of client
+// links can pass. So the settings are saved as text split over several items
+// (config0, config1, ... plus configParts, how many there are). Settings saved
+// by older versions as a single "config" item are still read, and replaced the
+// next time you save.
+const SYNC_PART_BYTES = 7000;  // under the 8192 limit, which counts the key and JSON escaping too
+const isConfigKey = (k) => k === "config" || k === "configParts" || /^config\d+$/.test(k);
+
+function splitForSync(text) {
+  const bytes = (str) => new TextEncoder().encode(JSON.stringify(str)).length;
+  const parts = [];
+  let i = 0;
+  while (i < text.length) {
+    let n = Math.min(3500, text.length - i);
+    for (;;) {
+      let end = i + n;
+      if (n > 1 && end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--;  // keep surrogate pairs together
+      const piece = text.slice(i, end);
+      if (n <= 1 || bytes(piece) <= SYNC_PART_BYTES) { parts.push(piece); i = end; break; }
+      n = Math.floor(n * 0.8);
+    }
+  }
+  return parts;
+}
+
 async function loadConfig() {
   try {
     if (ext && ext.storage && ext.storage.sync) {
-      const r = await ext.storage.sync.get("config");
-      if (r.config && Array.isArray(r.config.nodes) && r.config.nodes.length) return r.config;
+      const r = await ext.storage.sync.get(null);
+      let cfg = null;
+      if (Number.isInteger(r.configParts) && r.configParts > 0) {
+        let text = "";
+        for (let i = 0; i < r.configParts; i++) text += r["config" + i] || "";
+        try { cfg = JSON.parse(text); } catch (e) { cfg = null; }
+      }
+      if (!cfg) cfg = r.config;  // saved by an older version
+      if (cfg && Array.isArray(cfg.nodes) && cfg.nodes.length) return cfg;
     }
   } catch (e) {
     console.warn("Couldn't read saved settings, using defaults:", e);
@@ -167,17 +199,27 @@ async function loadConfig() {
 
 async function saveConfig(cfg) {
   if (!ext || !ext.storage) throw new Error("Settings can only be saved from inside the extension.");
-  await ext.storage.sync.set({ config: cfg });
+  const area = ext.storage.sync;
+  const parts = splitForSync(JSON.stringify(cfg));
+  const items = { configParts: parts.length };
+  parts.forEach((p, i) => { items["config" + i] = p; });
+  const before = await area.get(null);
+  await area.set(items);  // all or nothing: if this fails, the saved settings are untouched
+  const stale = Object.keys(before).filter((k) => k === "config" || (/^config\d+$/.test(k) && Number(k.slice(6)) >= parts.length));
+  if (stale.length) await area.remove(stale);
 }
 
 async function resetConfig() {
-  if (ext && ext.storage) await ext.storage.sync.remove("config");
+  if (!ext || !ext.storage) return;
+  const all = await ext.storage.sync.get(null);
+  const keys = Object.keys(all).filter(isConfigKey);
+  if (keys.length) await ext.storage.sync.remove(keys);
 }
 
 function onConfigChange(cb) {
   if (ext && ext.storage && ext.storage.onChanged) {
     ext.storage.onChanged.addListener((changes, area) => {
-      if (area === "sync" && "config" in changes) cb();
+      if (area === "sync" && Object.keys(changes).some(isConfigKey)) cb();
     });
   }
 }

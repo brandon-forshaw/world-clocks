@@ -3,6 +3,10 @@
 Each release needs a section here before running `release.sh`. The section is
 sent to Mozilla as the version's release notes and used for the GitHub release.
 
+## 1.8.5
+
+- Fix: "Couldn't save: QuotaExceededError". Firefox limits synced storage to about 8 KB per item and all settings were one item, so a long list of client links stopped saving. Settings are now stored in several smaller items, which allows far more links. Settings saved by older versions are read as before and converted the next time you save
+
 ## 1.8.4
 
 - Shared links: new "Environments" choice, to show a link only in production environments, or only in everything except production. An environment counts as production if its name starts with PR (PR01, PROD)
